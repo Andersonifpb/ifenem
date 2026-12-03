@@ -137,3 +137,18 @@ header.top{position:sticky}
 .rodape-grid a{display:block;color:#cfe5d6;padding:2px 0}
 .rodape-dir{margin-top:20px!important;padding-top:14px;border-top:1px solid rgba(255,255,255,.15)}
 @media(max-width:700px){.rodape-grid{grid-template-columns:1fr}}
+
+/* ---------- v3.1: perfil, foto, sugestões, formulário ---------- */
+.avatar{overflow:hidden}.avatar img{width:100%;height:100%;border-radius:50%;object-fit:cover;display:block}
+.troca{display:flex;flex-direction:column;align-items:center;gap:4px;cursor:pointer}.troca small{font-size:.72rem;opacity:.9}
+.pgraf{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin-bottom:16px}
+.pgraf .card{margin-bottom:0}
+.graf{width:100%;height:auto}
+.hb{display:grid;grid-template-columns:110px 1fr 46px;gap:10px;align-items:center;margin:9px 0;font-size:.9rem}.hb b{text-align:right}
+.pstats2{display:flex;gap:24px;flex-wrap:wrap}.pstats2 b{display:block;font:800 1.7rem var(--marca);color:var(--verde)}.pstats2 span{font-size:.8rem;color:var(--tx2)}
+.dicas{margin:0;padding-left:20px;line-height:1.7}
+.sug{padding:12px 0;border-top:1px solid var(--bd)}.sug.lida{opacity:.6}.sug p{margin:.4em 0 .6em}
+textarea{width:100%;font:inherit;color:var(--tx);border:1px solid var(--bd);border-radius:10px;padding:10px;resize:vertical}
+.barra-t{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:6px}
+.pdf-box{border:1px solid var(--bd);border-radius:14px;overflow:hidden;background:var(--papel)}
+.pdf-box iframe{width:100%;height:560px;border:0;display:block}
