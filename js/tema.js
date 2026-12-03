@@ -29,7 +29,7 @@ montaMenu = function(){
   _montaMenu();
   const chip = $("#user-chip"); if(!chip) return;
   const u = sessao && !ehAdmin() ? usuarioAtual() : null;
-  if(!u){ chip.innerHTML = ""; return; }
+  if(!u){ chip.innerHTML = ""; if(ehAdmin()) menuAdmin(); return; }
   const h = location.hash || "#/home", on = p => h.startsWith(p) ? "on" : "";
   const n = notifs().filter(x => x.userId === sessao.id && !x.lida).length;
   $("#menu").innerHTML = `<a class="${on('#/home')}" href="#/home">Início</a>
@@ -37,7 +37,7 @@ montaMenu = function(){
     <a class="${on('#/videos')}" href="#/videos">Vídeo-aulas</a>
     <a class="${on('#/desempenho')}" href="#/desempenho">Perfil</a>
     <a class="${on('#/notificacoes')}" href="#/notificacoes">Avisos${n ? `<span class="badge">${n}</span>` : ""}</a>`;
-  chip.innerHTML = `<span class="avatar">${esc(u.nome.trim().charAt(0).toUpperCase())}</span>
+  chip.innerHTML = `${avatarHtml(u)}
     <span class="quem"><small>${saudacao()},</small><b>${esc(u.nome)}</b></span><button onclick="sair()">Sair</button>`;
 };
 
@@ -131,10 +131,10 @@ const _vDesempenho = vDesempenho;
 vDesempenho = function(a, b){
   const u = usuarioAtual(), st = statsAluno(u.id);
   return `<section class="banner" style="background-image:linear-gradient(90deg,rgba(13,59,44,.94),rgba(13,59,44,.5)),url('${fotoUrl("conquistas.jpg")}')">
-    <span class="avatar g">${esc(u.nome.trim().charAt(0).toUpperCase())}</span>
+    <label class="troca" title="Trocar foto">${avatarHtml(u, "g")}<input type="file" accept="image/*" hidden onchange="trocaFoto(this)"><small>Trocar foto</small></label>
     <div><h1>${esc(u.nome)}</h1><p>${esc(u.email)}</p></div>
     <div class="pstats"><div><b>${st.simulados}</b><span>simulados</span></div><div><b>${pct(st.ac, st.resp)}%</b><span>aproveitamento</span></div><div><b>${st.ac}</b><span>acertos</span></div></div>
-  </section>` + _vDesempenho(a, b);
+  </section>` + graficosPerfil(u) + _vDesempenho(a, b) + sugestoesCard();
 };
 
 /* ---------- Relógio digital (API Date do navegador, sem serviço externo) ---------- */
@@ -176,9 +176,11 @@ fazLogin = async function(e){
   const l = $("#lg").value.trim(), s = $("#ls").value, err = $("#lerr");
   const erro = m => { err.innerHTML = `<div class="msg err">${m}</div>`; return false; };
   if(vLogin.modo === "admin"){
-    if(!ADMIN.hash) return erro("A senha do administrador ainda não foi configurada. Abra gerar-hash.html, siga as instruções e recarregue.");
-    if(l.toLowerCase() !== ADMIN.usuario.toLowerCase() || await hashAdmin(s) !== ADMIN.hash) return erro("Usuário ou senha de administrador inválidos.");
-    sessao = { role:"admin" };
+    const mestre = ADMIN.hash && l.toLowerCase() === ADMIN.usuario.toLowerCase() && await hashAdmin(s) === ADMIN.hash;
+    const c = mestre ? null : Store.get("admins", []).find(a => a.usuario.toLowerCase() === l.toLowerCase());
+    const filho = c && await hashSal(s, c.sal) === c.hash;
+    if(!mestre && !filho) return erro(ADMIN.hash || Store.get("admins", []).length ? "Usuário ou senha de administrador inválidos." : "A senha do administrador ainda não foi configurada. Abra gerar-hash.html, siga as instruções e recarregue.");
+    sessao = { role:"admin", tipo:mestre ? "geral" : c.tipo, nome:mestre ? ADMIN.usuario : c.nome };
   } else {
     const u = usuarios().find(x => x.email === l.toLowerCase());
     if(!u || u.hash !== await hash(s)) return erro("E-mail ou senha inválidos.");
@@ -218,5 +220,138 @@ vResultado = function(id){
     <div class="pstats"><div><b>${r.ac}</b><span>acertos</span></div><div><b>${r.er - r.branco}</b><span>erros</span></div><div><b>${r.branco}</b><span>em branco</span></div>
     <div><b>${fmtTempo(r.seg || 0)}</b><span>de ${fmtTempo(r.total * 180)} recomendados</span></div></div></section>` + base;
 };
+
+
+/* ====== Perfil com estatísticas, foto, sugestões, administradores e formulário ====== */
+CHAVES.push("fotos", "sugestoes", "admins");
+
+function fotoDe(id){ return (Store.get("fotos", {}))[id] || ""; }
+function avatarHtml(u, cls = ""){ const f = fotoDe(u.id); return `<span class="avatar ${cls}">${f ? `<img src="${f}" alt="">` : esc(u.nome.trim().charAt(0).toUpperCase())}</span>`; }
+function trocaFoto(inp){
+  const f = inp.files[0]; if(!f) return;
+  if(!/^image\//.test(f.type)) return toast("Escolha um arquivo de imagem.");
+  const im = new Image(), url = URL.createObjectURL(f);
+  im.onload = () => {
+    const s = 192, c = document.createElement("canvas"), m = Math.min(im.width, im.height); c.width = c.height = s;
+    c.getContext("2d").drawImage(im, (im.width - m) / 2, (im.height - m) / 2, m, m, 0, 0, s, s);
+    const fotos = Store.get("fotos", {}); fotos[sessao.id] = c.toDataURL("image/jpeg", .85); Store.set("fotos", fotos);
+    URL.revokeObjectURL(url); render(); toast("Foto atualizada.");
+  };
+  im.src = url;
+}
+
+function graficosPerfil(u){
+  const rs = resultados().filter(r => r.userId === u.id).sort((a, b) => String(a.data).localeCompare(String(b.data)));
+  if(!rs.length) return `<div class="card"><h2>Suas estatísticas</h2><p class="muted">Faça um simulado para ver aqui seus gráficos e dicas de estudo.</p></div>`;
+  const st = statsAluno(u.id), ult = rs.slice(-8), n = ult.length, W = 560, H = 170, val = r => pct(r.ac, r.total);
+  const px = i => 36 + i * ((W - 72) / Math.max(n - 1, 1)), py = v => H - 24 - v * ((H - 48) / 100), pts = ult.map((r, i) => [px(i), py(val(r))]);
+  const linha = `<svg viewBox="0 0 ${W} ${H}" class="graf" role="img" aria-label="Evolução do aproveitamento">
+    <line x1="36" y1="${py(70)}" x2="${W - 36}" y2="${py(70)}" stroke="var(--bd)" stroke-dasharray="4 4"/><text x="${W - 36}" y="${py(70) - 4}" text-anchor="end" font-size="10" fill="var(--tx2)">meta 70%</text>
+    <polyline fill="none" stroke="var(--verde)" stroke-width="3" stroke-linejoin="round" points="${pts.map(p => p.join(",")).join(" ")}"/>
+    ${pts.map((p, i) => `<circle cx="${p[0]}" cy="${p[1]}" r="5" fill="var(--giz)" stroke="var(--verde-esc)" stroke-width="2"/><text x="${p[0]}" y="${p[1] - 10}" text-anchor="middle" font-size="11" font-weight="700" fill="var(--tx)">${val(ult[i])}%</text><text x="${p[0]}" y="${H - 6}" text-anchor="middle" font-size="10" fill="var(--tx2)">${fmtData(ult[i].data)}</text>`).join("")}</svg>`;
+  const hb = (nome, ac, tt) => { const p = pct(ac, tt); return `<div class="hb"><span>${esc(nome)}</span><div class="bar"><i style="width:${p}%"></i></div><b>${p}%</b></div>`; };
+  const ed = {}; rs.forEach(r => (r.itens || []).forEach(i => { const e = ed[i.ano] = ed[i.ano] || { ac:0, t:0 }; e.t++; if(i.ok) e.ac++; }));
+  const por = Object.entries(st.topicos).map(([id, x]) => hb(nomeAssunto(id), x.ac, x.total)).join("");
+  const seg = rs.reduce((s, r) => s + (r.seg || 0), 0), nq = rs.reduce((s, r) => s + r.total, 0), mq = Math.round(seg / Math.max(nq, 1));
+  const br = rs.reduce((s, r) => s + (r.branco || 0), 0), geral = pct(rs.reduce((s, r) => s + r.ac, 0), nq), dicas = [];
+  if(geral < 50) dicas.push("Seu aproveitamento geral está abaixo de 50%. Comece pelas vídeo-aulas dos assuntos básicos e refaça os erros.");
+  else if(geral >= 70) dicas.push("Bom aproveitamento. Treine as questões mais difíceis para subir sua nota.");
+  if(mq > 180) dicas.push(`Você leva em média ${fmtTempo(mq)} por questão, acima dos 3 minutos recomendados. Treine resolver mais rápido e deixe as mais demoradas para o final.`);
+  else if(mq && mq < 90 && geral < 60) dicas.push("Você responde rápido demais para o seu nível de acertos. Leia o enunciado com calma.");
+  if(pct(br, nq) >= 10) dicas.push(`Você deixou ${pct(br, nq)}% das questões em branco. Tente eliminar alternativas e responder todas.`);
+  topicosDificeis(st.topicos).slice(0, 3).forEach(d => dicas.push(`Reforce ${nomeAssunto(d.id)}: veja as vídeo-aulas deste assunto.`));
+  if(n > 1){ const d = val(ult[n - 1]) - val(ult[n - 2]); dicas.push(d >= 0 ? `Seu último simulado foi ${d} ponto(s) percentual(is) melhor que o anterior. Continue assim.` : `Seu último simulado ficou ${-d} ponto(s) percentual(is) abaixo do anterior. Revise os erros dele.`); }
+  return `<div class="pgraf"><div class="card"><h2>Evolução nos simulados</h2>${linha}</div>
+    <div class="card"><h2>Ritmo e tempo</h2><div class="pstats2"><div><b>${fmtTempo(mq)}</b><span>por questão (recomendado 03:00)</span></div><div><b>${rs.length}</b><span>simulados feitos</span></div><div><b>${pct(br, nq)}%</b><span>em branco</span></div></div></div></div>
+    <div class="pgraf"><div class="card"><h2>Acertos por edição</h2>${Object.entries(ed).map(([a, e]) => hb("ENEM " + a, e.ac, e.t)).join("")}</div>
+    <div class="card"><h2>Acertos por assunto</h2>${por || `<p class="muted">Sem dados ainda.</p>`}</div></div>
+    <div class="card"><h2>Onde melhorar</h2><ul class="dicas">${dicas.map(d => `<li>${d}</li>`).join("")}</ul></div>`;
+}
+
+/* ---------- Sugestões dos alunos ---------- */
+const TIPOS_SUG = ["Aula ou vídeo-aula", "Assunto de matemática", "Questões", "Design ou funcionamento do site", "Outro"];
+function sugestoesCard(){ return `<div class="card" id="sugestoes"><h2>Sugestões</h2>
+  <p class="muted small">Sentiu falta de uma aula, de um assunto ou de algum recurso? Conte para a equipe.</p>
+  <form onsubmit="return enviaSugestao(event)"><label class="f" for="sg-t">Sobre o quê?</label>
+  <select id="sg-t">${TIPOS_SUG.map(t => `<option>${t}</option>`).join("")}</select>
+  <label class="f" for="sg-x">Sua sugestão</label><textarea id="sg-x" rows="3" maxlength="600" required></textarea>
+  <button class="btn" style="margin-top:12px">Enviar sugestão</button></form></div>`; }
+function enviaSugestao(e){
+  e.preventDefault(); const u = usuarioAtual(); if(!u) return false;
+  const s = Store.get("sugestoes", []); s.push({ id:uid(), userId:u.id, nome:u.nome, tipo:$("#sg-t").value, texto:$("#sg-x").value.trim(), data:new Date().toISOString(), lida:false });
+  Store.set("sugestoes", s); e.target.reset(); toast("Sugestão enviada. Obrigado!"); return false;
+}
+function sugestoesAdmin(){
+  const s = Store.get("sugestoes", []).slice().reverse(), novas = s.filter(x => !x.lida).length;
+  return `<div class="card"><h2>Sugestões dos alunos ${novas ? `<span class="pill y">${novas} nova(s)</span>` : ""}</h2>
+  ${s.length ? s.slice(0, 15).map(x => `<div class="sug ${x.lida ? "lida" : ""}"><b>${esc(x.tipo)}</b> <span class="small muted">${esc(x.nome)} · ${fmtData(x.data)}</span><p>${esc(x.texto)}</p>
+    <button class="btn sec pq" onclick="sugLida('${x.id}')">${x.lida ? "Marcar como nova" : "Marcar como lida"}</button> <button class="btn sec pq" onclick="sugExcluir('${x.id}')">Excluir</button></div>`).join("") : `<p class="muted">Nenhuma sugestão ainda.</p>`}</div>`;
+}
+function sugLida(id){ Store.set("sugestoes", Store.get("sugestoes", []).map(x => x.id === id ? { ...x, lida:!x.lida } : x)); render(); }
+function sugExcluir(id){ Store.set("sugestoes", Store.get("sugestoes", []).filter(x => x.id !== id)); render(); }
+
+/* ---------- Administradores de vários tipos e cadastro de usuários ---------- */
+const TIPOS_ADMIN = { geral:"Administrador geral", professor:"Professor (questões e vídeo-aulas)", monitor:"Monitor (somente leitura)" };
+const PERMISSOES = { geral:["visao", "estudantes", "questoes", "videos", "config"], professor:["visao", "estudantes", "questoes", "videos"], monitor:["visao", "estudantes"] };
+const tipoAdmin = () => ehAdmin() ? (sessao.tipo || "geral") : null;
+const pode = k => !ehAdmin() || PERMISSOES[tipoAdmin()].includes(k);
+const negado = () => `<div class="msg err">Seu perfil de acesso não permite abrir esta área.</div>`;
+async function hashSal(senha, sal){
+  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(senha), "PBKDF2", false, ["deriveBits"]);
+  const b = await crypto.subtle.deriveBits({ name:"PBKDF2", hash:"SHA-256", salt:new TextEncoder().encode(sal), iterations:200000 }, k, 256);
+  return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
+}
+function menuAdmin(){
+  const t = tipoAdmin();
+  document.querySelectorAll("#menu a").forEach(a => { const k = (a.getAttribute("href") || "").split("/")[2]; if(k && !PERMISSOES[t].includes(k)) a.remove(); else if(k === "estudantes") a.textContent = "Usuários"; });
+  const chip = $("#user-chip"); if(chip) chip.innerHTML = `<span class="quem"><small>${esc(TIPOS_ADMIN[t])}</small><b>${esc(sessao.nome || ADMIN.usuario)}</b></span>`;
+}
+const _aQuestoes = aQuestoes, _aVideos = aVideos, _aConfig = aConfig, _aVisao = aVisao, _aEstudantes = aEstudantes;
+aQuestoes = (...a) => pode("questoes") ? _aQuestoes(...a) : negado();
+aVideos = (...a) => pode("videos") ? _aVideos(...a) : negado();
+aConfig = (...a) => pode("config") ? _aConfig(...a) : negado();
+aVisao = (...a) => _aVisao(...a) + sugestoesAdmin();
+aEstudantes = function(sel){
+  const mon = tipoAdmin() === "monitor"; let h = _aEstudantes(sel);
+  if(mon) h = h.replace(/<button[^>]*>.*?<\/button>/gs, "");
+  return (mon || sel ? "" : formNovoUsuario()) + h + (tipoAdmin() === "geral" && !sel ? listaAdmins() : "");
+};
+function formNovoUsuario(){ return `<div class="card"><h2>Cadastrar usuário</h2>
+  <form onsubmit="return novoUsuario(event)"><div class="pgraf">
+  <div><label class="f" for="nu-t">Tipo</label><select id="nu-t"><option value="aluno">Estudante</option>${tipoAdmin() === "geral" ? Object.entries(TIPOS_ADMIN).map(([k, v]) => `<option value="${k}">${v}</option>`).join("") : ""}</select></div>
+  <div><label class="f" for="nu-n">Nome completo</label><input id="nu-n" required></div>
+  <div><label class="f" for="nu-i">E-mail (estudante) ou usuário (administrador)</label><input id="nu-i" required autocomplete="off"></div>
+  <div><label class="f" for="nu-d">Documento do estudante (matrícula ou CPF)</label><input id="nu-d" autocomplete="off"></div>
+  <div><label class="f" for="nu-s">Senha (mínimo 8 caracteres)</label><input id="nu-s" type="password" minlength="8" required autocomplete="new-password"></div></div>
+  <button class="btn" style="margin-top:12px">Cadastrar</button></form></div>`; }
+async function novoUsuario(e){
+  e.preventDefault();
+  const t = $("#nu-t").value, nome = $("#nu-n").value.trim(), id = $("#nu-i").value.trim(), s = $("#nu-s").value, doc = $("#nu-d").value.trim();
+  if(t !== "aluno"){
+    if(tipoAdmin() !== "geral") return toast("Só o administrador geral cria administradores."), false;
+    const as = Store.get("admins", []);
+    if(as.some(a => a.usuario.toLowerCase() === id.toLowerCase()) || id.toLowerCase() === ADMIN.usuario.toLowerCase()) return toast("Esse usuário já existe."), false;
+    const sal = "ifenem-" + uid(); as.push({ id:uid(), usuario:id, nome, tipo:t, sal, hash:await hashSal(s, sal), criado:new Date().toISOString() }); Store.set("admins", as);
+  } else {
+    const email = id.toLowerCase(), us = usuarios();
+    if(!doc) return toast("Informe o documento do estudante."), false;
+    if(us.some(u => u.email === email || u.doc === doc)) return toast("Já existe uma conta com este e-mail ou documento."), false;
+    us.push({ id:uid(), nome, email, doc, hash:await hash(s), criado:new Date().toISOString() }); Store.set("usuarios", us);
+  }
+  toast("Usuário cadastrado."); render(); return false;
+}
+function listaAdmins(){
+  return `<div class="card"><h2>Administradores</h2><table><tr><th>Nome</th><th>Usuário</th><th>Perfil</th><th></th></tr>
+  <tr><td>${esc(ADMIN.usuario)}</td><td>${esc(ADMIN.usuario)}</td><td>${TIPOS_ADMIN.geral} (principal)</td><td></td></tr>
+  ${Store.get("admins", []).map(a => `<tr><td>${esc(a.nome)}</td><td>${esc(a.usuario)}</td><td>${TIPOS_ADMIN[a.tipo]}</td><td><button class="btn sec pq" onclick="removeAdmin('${a.id}')">Remover</button></td></tr>`).join("")}</table></div>`;
+}
+function removeAdmin(id){ if(!confirm("Remover este administrador?")) return; Store.set("admins", Store.get("admins", []).filter(a => a.id !== id)); render(); }
+
+/* ---------- Formulário de matemática em caixa de PDF (vídeo-aulas) ---------- */
+const FORMULARIO = `<section class="sec"><div class="barra-t"><h2 class="sec-t" style="margin:0">Formulário de Matemática</h2><a class="btn sec pq" href="pdf/formulario-enem.pdf" download>Baixar PDF</a></div>
+  <p class="muted small">As principais fórmulas do ENEM por assunto. Role o documento ou baixe para estudar sem internet.</p>
+  <div class="pdf-box"><iframe src="pdf/formulario-enem.pdf" title="Formulário de Matemática"></iframe></div></section>`;
+const _vVideos2 = vVideos;
+vVideos = function(sel){ const h = _vVideos2(sel); return sel ? h : h.replace('<div class="fontes-v">', FORMULARIO + '<div class="fontes-v">'); };
 
 render(); // redesenha a tela atual com o novo tema
